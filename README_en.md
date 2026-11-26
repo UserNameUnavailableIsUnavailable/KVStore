@@ -2,6 +2,150 @@
 
 **English** | [中文](README.md)
 
+## Basic server rewrite
+
+The default build now contains only the new `nbkv` server. Legacy replication,
+runtime configuration commands, storage policies, and examples remain in the
+repository but are not built. The historical descriptions below do not apply to
+this server.
+
+```sh
+export VCPKG_ROOT=/path/to/vcpkg
+cmake --preset Default
+cmake --build build --config Debug
+ctest --test-dir build -C Debug --output-on-failure
+./build/applications/Debug/server --config configs/server.conf
+redis-cli -p 6666 SET key value
+redis-cli -p 6666 GET key
+redis-cli -p 6666 DEL key
+```
+
+Linux, C++20, pkg-config, NBIO, CLI11, spdlog, CRCpp, jemalloc and (for tests)
+GoogleTest are required. The existing vcpkg manifest supplies the library
+dependencies. The server executable links jemalloc by default; `LD_PRELOAD` is
+not needed.
+
+### Services
+
+- [Server](include/server/server.hpp) owns the services; each service holds a
+  `Server&`. All operations run on one NBIO event-loop thread.
+- [StoreService](include/server/store.hpp) stores binary-safe string keys/values
+  on one of two policies. A record is one allocation: a header followed by the
+  key and value bytes, and the hash buckets chain records directly, so a lookup
+  is two dependent memory accesses and the key comparison and value read share
+  the line the bucket brought in. `CONFIG SET MAXMEMORY-POLICY` picks the policy:
+  `noeviction` (the default) keeps no order, adds no links to a record, is
+  unlimited and ignores `MAX_ENTRIES`; `allkeys-lru` appends two order links to
+  each record, `GET` and `SET` refresh recency, and a nonzero `MAX_ENTRIES`
+  evicts the least recently used key when a new key arrives at capacity
+  (`MAX_ENTRIES 0` tracks recency without evicting). Iteration is least recently
+  used first under `allkeys-lru` and unordered under `noeviction`.
+- [Session](include/server/session.hpp) owns each accepted connection and RESP
+  decoder. NBIO coroutine APIs handle partial reads/writes and buffered pipelined requests.
+- [ExecuteService](include/server/execute.hpp) accepts nonempty arrays of non-null
+  strings, validates ASCII case-insensitive `SET key value`, `GET key`, and
+  `DEL key [key ...]`, and coordinates storage and backup. It borrows decoded
+  arguments during execution; keys and values retain their original bytes. Other commands,
+  inline commands, TTL and SET options are intentionally not implemented.
+- [BackupService](include/server/backup.hpp) loads at startup, logs mutations,
+  and saves snapshots. AOF appends use NBIO asynchronous explicit-offset writes;
+  metadata publication, syncs, and snapshots currently block the loop.
+- [Configuration](Documentation/CONFIG.md) is a file of Redis-style commands.
+  Settings are applied first; startup SET/GET/DEL commands run after recovery and
+  before clients are served. Only the config-file path is accepted on the command line.
+
+Commands are parsed by [CommandParser](include/resp/command_parser.hpp) straight
+out of the session's 16 KiB receive buffer: a command is one nonempty array of
+non-null bulk strings, and its words are views into that buffer, so receiving and
+executing a command copies and allocates nothing. A parse reports complete with
+the command's length, incomplete (the bytes so far are parsed again once more
+arrive), or invalid; the parser holds no state between calls, which is what lets
+the session move a partial command to the front of its buffer. A command that
+does not fit the buffer closes the connection with
+`ERR request exceeds byte limit`; `CONFIG SET MAX_REQUEST_BYTES` can only lower
+that limit. `resp::Decoder`, which keeps a cursor across calls and builds a full
+RESP object, is used where messages are not commands: AOF replay and snapshots.
+Replies use simple strings/errors, bulk strings (including null), or integers.
+The encoder also accepts a caller-owned writable span, returning the bytes written
+or zero if it is too small; an undersized buffer may contain a partial encoding.
+Invalid objects still throw, and the destination must not overlap object data.
+
+Each session executes buffered requests in order and encodes replies directly into
+its output buffer. A per-session coroutine asynchronously flushes the buffer, while
+the session may continue processing into a second buffer. The producer waits when
+that buffer reaches the **64 KiB soft limit**; a complete reply may exceed it.
+Short sends are completed before later buffered replies, preserving reply order.
+The flusher can send pending replies while the session awaits more input. Normal
+command errors do not stop subsequent commands. AOF commands await their individual
+writes, while a resident coroutine coalesces metadata publication.
+Other sessions may run during a flush; a pipeline is not a transaction.
+Send errors or zero-progress sends log a warning and stop only that session, without
+throwing a send-error exception or retrying the failed flush. `Session::Send` returns
+`false` on these failures and `true` once the whole reply has been sent.
+
+### Persistence
+
+AOF is disabled unless the file contains `CONFIG SET APPENDONLY YES`. It contains
+raw RESP write commands, without a header or footer. A separate metadata file
+inserts `.metadata` before the AOF extension: `append.aof` uses `append.metadata.aof`.
+Its 16 bytes are an eight-byte big-endian Redis CRC64 followed by an eight-byte
+big-endian committed size. `CONFIG SET AOF_CHECKSUM NO` stores zero for the CRC
+and skips checksum verification. No checksum-mode flag is stored.
+
+Each command awaits its explicit-offset `FileStreamService::Write` before
+updating memory and replying, but **does not wait for durability**. A resident
+coroutine publishes the latest completed size/checksum in a later scheduler batch,
+at most once per batch, and sleeps when clean. It syncs the AOF, writes and syncs
+the reusable `.spare` metadata file, atomically exchanges the two metadata names
+with `renameat2(RENAME_EXCHANGE)`, and syncs their directory. No mmap is used.
+These publication operations currently block the scheduler thread.
+Publication can coalesce completed writes; serialized workloads may still sync
+once per write. A synchronous acknowledgement option is not implemented.
+When AOF is disabled, write commands do not construct AOF records.
+
+LRU eviction is logged as an explicit `DEL` before the corresponding `SET`.
+Replay uses an unlimited temporary store, applies the current cap only at the
+end if LRU is enabled, and logs any resulting extra evictions. Surviving keys are preserved
+across restarts; read-only LRU touches themselves are not persisted.
+An existing AOF is authoritative. Otherwise, startup reads the RDB and seeds
+a newly enabled AOF from it. Invalid files never partially replace the store.
+The AOF is exclusively locked against a second cooperating writer.
+Recovery validates and replays only the active metadata's committed prefix,
+then truncates any uncommitted tail. An initialization marker makes interrupted
+RDB-to-AOF seeding recoverable. Legacy `NBKVAOF1` files are rejected without
+modification. See [the AOF protocol](pitfalls/aof.md) for the exact publication
+and recovery rules.
+
+Until the installed NBIO package contains the explicit-offset API, configure
+with `-DNBIO_SOURCE_DIR=/path/to/NBIO` to build against that checkout.
+
+Snapshots retain the previous Redis-compatible `REDIS0006` format and Redis
+CRC64 trailer. Saving syncs a temporary file, renames it, and syncs the directory.
+The loader supports the previous writer's raw string records and metadata;
+other Redis RDB versions/encodings and live TTL records are rejected, not
+silently converted. Redis's own `redis-check-rdb` is exercised when installed.
+
+RDB defaults to `dump.rdb`; `CONFIG SET DBFILENAME ""` disables it. Automatic
+saves require both the interval and changed-command threshold in
+`CONFIG SET SAVE 60 100`. Interval `0` disables automatic saves. SIGINT/SIGTERM stop
+accepting, cancel sessions, flush pending AOF metadata on a healthy shutdown,
+and save a final RDB if enabled. Shutdown signals
+are polled once per second, independently of NBIO's signal-wait implementation.
+
+A crash can lose **acknowledged commands** newer than the published prefix;
+there is no fixed time bound on that window. Unacknowledged writes may also
+survive. Without checksums, validly framed payload corruption can be undetectable.
+Append failures prevent the failed command's mutation and attempt an error reply.
+Deferred publication failures may occur after mutation and acknowledgement; they
+stop the server without saving a final RDB. An exchange followed by a failed
+directory sync leaves an uncertain old-or-new publication, both valid prefixes.
+There is no AOF compaction yet.
+
+The server binds to `127.0.0.1` by default. It has no authentication or TLS;
+do not expose it to an untrusted network.
+
+## Historical implementation (not built)
+
 A RESP-compatible key/value server written in C++20: clients speak TCP and RESP, nodes
 speak RDMA to each other, data lives in a snapshot (RDB) and an append-only log (AOF), and
 writes reach the replicas as they happen.
@@ -60,7 +204,7 @@ everything below by itself.
 | `benchmark` | Benchmarks (Google Benchmark) |
 | `crcpp` | The CRC-64 that a snapshot file is validated against |
 | `nlohmann-json` | JSON |
-| `jemalloc` | An optional process allocator (`LD_PRELOAD`) |
+| `jemalloc` | Process allocator linked by default in the current server |
 
 Linux system libraries resolved via `pkg-config` (must be installed before build):
 

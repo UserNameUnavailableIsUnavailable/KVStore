@@ -7,12 +7,12 @@
 #include <vector>
 
 namespace {
-RESP::Object Request(std::span<const std::string_view> arguments) {
+resp::Object Request(std::span<const std::string_view> arguments) {
     RESP::Array array;
     for (const std::string_view argument : arguments) {
         array.values.emplace_back(RESP::BulkString{.value = std::string(argument)});
     }
-    return RESP::Object(std::move(array));
+    return resp::Object(std::move(array));
 }
 }  // namespace
 
@@ -55,7 +55,7 @@ TEST(CommandTesting, ValidationAndParsingAcceptTheSameCommands) {
     for (const Case& test : cases) {
         SCOPED_TRACE(test.arguments.front());
         const std::span<const std::string_view> arguments = test.arguments;
-        const RESP::Object request = Request(test.arguments);
+        const resp::Object request = Request(test.arguments);
         ASSERT_TRUE(KV::ValidateCommand(arguments));
         ASSERT_TRUE(KV::ValidateCommand(request));
         const auto from_views = KV::ValidateCommand(arguments);
@@ -113,7 +113,7 @@ TEST(CommandTesting, ValidationAndParsingPreserveErrors) {
     for (const Case& test : cases) {
         SCOPED_TRACE(test.error);
         const std::span<const std::string_view> arguments = test.arguments;
-        const RESP::Object request = Request(test.arguments);
+        const resp::Object request = Request(test.arguments);
         const auto validation = KV::ValidateCommand(arguments);
         const auto object_validation = KV::ValidateCommand(request);
         const auto parsed = KV::ValidateCommand(arguments);
@@ -130,10 +130,10 @@ TEST(CommandTesting, ValidationAndParsingPreserveErrors) {
 }
 
 TEST(CommandTesting, MalformedObjectsAreRejected) {
-    const std::vector<RESP::Object> requests = {
-        RESP::Object(RESP::SimpleString{.value = "SET"}),
-        RESP::Object(RESP::Array{.values = {RESP::Object(RESP::Integer{.value = 1})}}),
-        RESP::Object(RESP::Array{.values = {RESP::Object(RESP::BulkString{.value = std::nullopt})}}),
+    const std::vector<resp::Object> requests = {
+        resp::Object(RESP::SimpleString{.value = "SET"}),
+        resp::Object(RESP::Array{.values = {resp::Object(RESP::Integer{.value = 1})}}),
+        resp::Object(RESP::Array{.values = {resp::Object(RESP::BulkString{.value = std::nullopt})}}),
     };
     for (std::size_t index = 0; index < requests.size(); ++index) {
         const auto validation = KV::ValidateCommand(requests[index]);

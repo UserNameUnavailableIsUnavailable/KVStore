@@ -3,4 +3,4 @@
 #
 #   ./master.ps1
 
-./build/applications/Release/server --config ./configs/master.conf --multiplexer io_uring @args
+./build/applications/Release/server -c ./configs/master.conf

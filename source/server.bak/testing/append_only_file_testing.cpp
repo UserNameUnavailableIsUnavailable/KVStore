@@ -4,7 +4,7 @@
 #include <storage/store.hpp>
 #include <nbio/async.hpp>
 #include <nbio/runtime/daemon.hpp>
-#include <nbio/core/uring_multiplexer.hpp>
+#include <nbio/core/io_uring_multiplexer.hpp>
 #include <algorithm>
 #include <filesystem>
 #include <map>
@@ -223,7 +223,7 @@ TEST(AppendOnlyFileTesting, ConcurrentAppendsKeepTheLogWhole) { many_appends_one
 // load: several entries are submitted together, and one completion can finish
 // more than one of them.
 TEST(AppendOnlyFileTesting, ConcurrentAppendsKeepTheLogWholeOnURing) {
-    nbio::runtime::Daemon::Initialize(std::make_unique<nbio::core::URingMultiplexer>());
+    nbio::runtime::Daemon::Initialize(std::make_unique<nbio::core::IOURingMultiplexer>());
     many_appends_one_log("kvstore-aof-concurrent-uring-");
 }
 

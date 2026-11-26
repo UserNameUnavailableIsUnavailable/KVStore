@@ -114,7 +114,7 @@ void WriteAux(std::ofstream& file, std::string_view key, std::string_view value)
 std::uint64_t Checksum(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary);
     const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-    return checksum::RedisCRC64(std::span<const char>(bytes.data(), bytes.size()));
+    return nbkv::checksum::RedisCRC64(std::span<const char>(bytes.data(), bytes.size()));
 }
 
 bool ReadExact(std::span<const std::uint8_t> bytes, std::size_t& offset, void* data, std::size_t size) {
@@ -187,7 +187,7 @@ bool ValidateChecksum(std::span<const std::uint8_t> bytes) {
 
     std::uint64_t stored_checksum = 0;
     std::memcpy(&stored_checksum, bytes.data() + (bytes.size() - sizeof(stored_checksum)), sizeof(stored_checksum));
-    const auto computed = checksum::RedisCRC64(bytes.first(bytes.size() - sizeof(stored_checksum)));
+    const auto computed = nbkv::checksum::RedisCRC64(bytes.first(bytes.size() - sizeof(stored_checksum)));
     return computed == stored_checksum;
 }
 

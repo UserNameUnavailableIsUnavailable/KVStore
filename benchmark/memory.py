@@ -156,7 +156,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Measure initial, peak, and end server memory while inserting and removing KVs."
     )
-    parser.add_argument("--target", default="Server", help="CMake target for the KVStore server executable")
+    parser.add_argument("--target", default="server", help="CMake target for the KVStore server executable")
     parser.add_argument("--build-dir", type=Path, default=DEFAULT_BUILD_DIRECTORY, help="CMake build directory")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="KVStore startup configuration")
     parser.add_argument("--multiplexer", choices=("epoll", "io_uring"), default="epoll",
@@ -342,9 +342,13 @@ def main() -> int:
 
     stdout_path = data_dir / "server.stdout.log"
     stderr_path = data_dir / "server.stderr.log"
+    runtime_config = data_dir / "server.conf"
+    runtime_config.write_bytes(
+        args.config.read_bytes() + f"\nCONFIG SET PORT {port}\nCONFIG SET MULTIPLEXER {args.multiplexer}\n".encode()
+    )
     with stdout_path.open("w") as stdout, stderr_path.open("w") as stderr:
         process = subprocess.Popen(
-            [str(server), "--port", str(port), "--multiplexer", args.multiplexer, "--config", str(args.config.resolve())],
+            [str(server), "--config", str(runtime_config)],
             cwd=data_dir, stdout=stdout, stderr=stderr, text=True,
         )
     try:

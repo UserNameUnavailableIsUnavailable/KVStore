@@ -152,7 +152,7 @@ std::string_view CommandName(CommandType type);
 bool IsCommandName(std::string_view name, CommandType type) noexcept;
 
 // The command as the RESP array that would reproduce it.
-RESP::Object CommandToRESP(const Command& command);
+resp::Object CommandToRESP(const Command& command);
 
 // The RESP wire bytes of `CommandToRESP(command)`. The AOF needs an object so
 // its encoder can stream it; replication needs bytes it can hand to the wire.
@@ -165,7 +165,7 @@ struct CommandValidation {
     explicit operator bool() const noexcept { return command.has_value(); }
 };
 
-CommandValidation ValidateCommand(const RESP::Object& request);
+CommandValidation ValidateCommand(const resp::Object& request);
 
 // The same command, named by the words a client wrote it with -- what a server
 // read straight out of its receive buffer has. A command is worth the same

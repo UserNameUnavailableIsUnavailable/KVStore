@@ -1,73 +1,37 @@
 #include <spdlog/spdlog.h>
 
 #include <CLI/CLI.hpp>
-#include <nbio/core/epoll_multiplexer.hpp>
-#include <nbio/core/uring_multiplexer.hpp>
-#include <cstdlib>
 #include <memory>
-#include <stdexcept>
+#include <nbio/async.hpp>
+#include <nbio/core/epoll_multiplexer.hpp>
+#include <nbio/core/io_uring_multiplexer.hpp>
+#include <server/config.hpp>
+#include <server/server.hpp>
 #include <string>
-
-#include "server/server.hpp"
-
-namespace {
-std::unique_ptr<nbio::core::Multiplexer> make_multiplexer(const std::string& name) {
-    if (name == "epoll") {
-        return std::make_unique<nbio::core::EpollMultiplexer>();
-    }
-    if (name == "io_uring") {
-        return std::make_unique<nbio::core::URingMultiplexer>();
-    }
-    throw std::invalid_argument("--multiplexer must be 'epoll' or 'io_uring'");
-}
-}  // namespace
+#include <utility>
 
 int main(int argc, char* argv[]) {
-    // The server's logs are the only window into a transfer, so the level has to
-    // be reachable without a rebuild.
-    if (const char* level = std::getenv("KVSTORE_LOG_LEVEL"); level != nullptr && *level != '\0') {
-        spdlog::set_level(spdlog::level::from_str(level));
-    }
-
-    CLI::App app{"KVStore server", "kvstore-server"};
-
-    KV::ServerOptions options;
-
-    // Nothing is given a default here: an option that was not named stays empty,
-    // which is what lets a startup file set it. The defaults are applied last.
-    app.add_option("-p,--port", options.port, "TCP port clients connect to (default 6666)")
-        ->check(CLI::Range(1, 65535));
-    app.add_option("--replication-ip", options.replication_address,
-                   "local address the replication listener binds; naming it makes this server a master");
-    app.add_option("--rdma-device", options.rdma_device,
-                   "rdma device the replication link runs on, by name (--rdma-device siw0)");
-    app.add_option("--multiplexer", options.multiplexer, "I/O multiplexer: epoll or io_uring")
-        ->check(CLI::IsMember({"epoll", "io_uring"}));
-    app.add_option("--broker", options.broker_endpoint,
-                   "broker IPv4:port to take the incremental stream from (replica side; empty follows the master)");
-    app.add_option("-c,--config", options.config_file, "command file to run at startup, one command per line")
-        ->check(CLI::ExistingFile);
-
+    std::string config_path;
+    CLI::App app{"nbkv basic SET/GET/DEL server"};
+    app.add_option("-c,--config", config_path, "Path to startup command file")->required();
     try {
         app.parse(argc, argv);
     } catch (const CLI::ParseError& error) {
         return app.exit(error);
     }
-
     try {
-        auto mux = make_multiplexer(options.multiplexer);
-        switch (mux->type()) {
-            case nbio::core::MultiplexerType::kEpoll:
-                spdlog::info("Multiplexer: epoll");
-                break;
-            case nbio::core::MultiplexerType::kURing:
-                spdlog::info("Multiplexer: io_uring");
-                break;
-        }
+        auto commands = nbkv::config::Load(config_path);
+        nbkv::server::ServerOptions options;
+        auto multiplexer = nbkv::config::Multiplexer::kEpoll;
+        nbkv::config::Configure(commands, options, multiplexer);
+        std::unique_ptr<nbio::core::Multiplexer> mux;
+        if (multiplexer == nbkv::config::Multiplexer::kEpoll)
+            mux = std::make_unique<nbio::core::EpollMultiplexer>();
+        else
+            mux = std::make_unique<nbio::core::IOURingMultiplexer>();
         nbio::runtime::Daemon::Initialize(std::move(mux));
-
-        KV::Server server;
-        server.run(options);
+        nbkv::server::Server server(std::move(options));
+        nbio::async::Run(server.Run(std::move(commands)));
     } catch (const std::exception& error) {
         spdlog::error("server stopped: {}", error.what());
         return 1;

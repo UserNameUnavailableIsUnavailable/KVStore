@@ -101,13 +101,13 @@ std::vector<CommandLine> ReadCommandFile(const std::filesystem::path& path) {
     return lines;
 }
 
-RESP::Object CommandRequest(const CommandLine& line) {
-    std::vector<RESP::Object> arguments;
+resp::Object CommandRequest(const CommandLine& line) {
+    std::vector<resp::Object> arguments;
     arguments.reserve(line.arguments.size());
     for (const std::string& argument : line.arguments) {
-        arguments.push_back(RESP::Object(RESP::BulkString{.value = argument}));
+        arguments.push_back(resp::Object(RESP::BulkString{.value = argument}));
     }
-    return RESP::Object(RESP::Array{.values = std::move(arguments)});
+    return resp::Object(RESP::Array{.values = std::move(arguments)});
 }
 
 StartupSettings TakeStartupSettings(std::vector<CommandLine>& lines) {

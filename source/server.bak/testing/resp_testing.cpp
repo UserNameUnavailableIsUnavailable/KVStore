@@ -41,7 +41,7 @@ std::vector<std::string> WordsOf(const RESP::DecodeResult& result) {
     }
 
     std::vector<std::string> words;
-    for (const RESP::Object& element : array->values) {
+    for (const resp::Object& element : array->values) {
         const auto* bulk = std::get_if<RESP::BulkString>(&element.value);
         EXPECT_NE(bulk, nullptr);
         if (bulk != nullptr) {

@@ -1,25 +1,32 @@
-add_library(server_impl INTERFACE)
-target_sources(server_impl INTERFACE server.cpp)
-target_link_libraries(
-    server_impl
-    INTERFACE
-    kvstore_backup
-    kvstore_commands
-    kvstore_config
-    kvstore_memory
-    kvstore_replication
-    kvstore_resp
-    kvstore_storage
-    nbio::nbio
-    fmt::fmt
-    spdlog::spdlog
-)
-
-if(USE_JEMALLOC)
-    target_link_options(server_impl INTERFACE
-        "-Wl,--whole-archive" "${JEMALLOC_LIBRARY}" "-Wl,--no-whole-archive")
-endif()
+add_library(nbkv_server store.cpp server.cpp backup.cpp snapshot.cpp execute.cpp session.cpp config.cpp
+    ../memory/buffer.cpp)
+target_compile_features(nbkv_server PUBLIC cxx_std_20)
+target_include_directories(nbkv_server PUBLIC "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(nbkv_server PUBLIC kvstore_resp nbio::nbio spdlog::spdlog PRIVATE kvstore_checksum)
 
 if(BUILD_TESTING)
-    add_subdirectory(testing)
+    find_package(GTest CONFIG REQUIRED)
+    add_executable(nbkv_testing store_testing.cpp backup_testing.cpp execute_testing.cpp config_testing.cpp)
+    target_link_libraries(nbkv_testing PRIVATE nbkv_server kvstore_checksum GTest::gtest_main)
+    target_compile_definitions(nbkv_testing PRIVATE NBKV_SAMPLE_CONFIG="${PROJECT_SOURCE_DIR}/configs/server.conf")
+    include(GoogleTest)
+    gtest_discover_tests(nbkv_testing)
+    add_executable(nbkv_execute_alloc_testing execute_alloc_testing.cpp)
+    target_link_libraries(nbkv_execute_alloc_testing PRIVATE nbkv_server GTest::gtest_main)
+    target_link_options(nbkv_execute_alloc_testing PRIVATE "-Wl,--wrap=_Znwm")
+    gtest_discover_tests(nbkv_execute_alloc_testing)
+    add_executable(nbkv_network_testing network_testing.cpp)
+    target_link_libraries(nbkv_network_testing PRIVATE kvstore_resp GTest::gtest_main)
+    target_compile_definitions(nbkv_network_testing PRIVATE NBKV_SERVER_PATH="$<TARGET_FILE:server>")
+    find_program(REDIS_CHECK_RDB redis-check-rdb)
+    if(REDIS_CHECK_RDB)
+        target_compile_definitions(nbkv_network_testing PRIVATE NBKV_REDIS_CHECK_RDB="${REDIS_CHECK_RDB}")
+    endif()
+    add_dependencies(nbkv_network_testing server)
+    gtest_discover_tests(nbkv_network_testing PROPERTIES TIMEOUT 20)
+    add_executable(nbkv_session_testing session_testing.cpp)
+    target_link_libraries(nbkv_session_testing PRIVATE nbkv_server GTest::gtest_main)
+    target_link_options(nbkv_session_testing PRIVATE
+        "-Wl,--wrap=fsync" "-Wl,--wrap=pwritev" "-Wl,--wrap=pwrite" "-Wl,--wrap=renameat2" "-Wl,--wrap=sendmsg")
+    gtest_discover_tests(nbkv_session_testing PROPERTIES TIMEOUT 20)
 endif()

@@ -371,7 +371,7 @@ bool SameCommand(std::string_view left, std::string_view right) {
     return true;
 }
 
-std::optional<std::string_view> Text(const RESP::Object& object) {
+std::optional<std::string_view> Text(const resp::Object& object) {
     if (const auto* simple = std::get_if<RESP::SimpleString>(&object.value)) {
         return simple->value;
     }
@@ -397,7 +397,7 @@ CommandValidation Validate(Arguments arguments) {
 }
 }  // namespace
 
-CommandValidation ValidateCommand(const RESP::Object& request) {
+CommandValidation ValidateCommand(const resp::Object& request) {
     const auto* array = std::get_if<RESP::Array>(&request.value);
     if (array == nullptr) {
         return Error("ERR command must be a non-empty RESP array");
@@ -405,7 +405,7 @@ CommandValidation ValidateCommand(const RESP::Object& request) {
 
     std::vector<std::string_view> arguments;
     arguments.reserve(array->values.size());
-    for (const RESP::Object& argument : array->values) {
+    for (const resp::Object& argument : array->values) {
         const auto text = Text(argument);
         if (!text) {
             return Error("ERR command arguments must be strings");
@@ -477,17 +477,17 @@ std::string_view CommandName(CommandType type) {
 }
 
 namespace {
-RESP::Object Bulk(std::string value) { return RESP::Object(RESP::BulkString{.value = std::move(value)}); }
+resp::Object Bulk(std::string value) { return resp::Object(RESP::BulkString{.value = std::move(value)}); }
 
 // Everything a command encodes to is an array of bulk strings, but the rest of
 // RESP is written out too so this stays a serializer instead of a special case
 // that silently drops whatever it does not recognise.
-void AppendRESP(std::string& out, const RESP::Object& object) {
+void AppendRESP(std::string& out, const resp::Object& object) {
     if (const auto* array = std::get_if<RESP::Array>(&object.value)) {
         out += '*';
         out += std::to_string(array->values.size());
         out += "\r\n";
-        for (const RESP::Object& element : array->values) {
+        for (const resp::Object& element : array->values) {
             AppendRESP(out, element);
         }
         return;
@@ -521,7 +521,7 @@ void AppendRESP(std::string& out, const RESP::Object& object) {
 
 bool IsCommandName(std::string_view name, CommandType type) noexcept { return SameCommand(name, CommandName(type)); }
 
-RESP::Object CommandToRESP(const Command& command) {
+resp::Object CommandToRESP(const Command& command) {
     RESP::Array array;
     auto push = [&array](std::string value) { array.values.push_back(Bulk(std::move(value))); };
 
@@ -584,7 +584,7 @@ RESP::Object CommandToRESP(const Command& command) {
         }
     }
 
-    return RESP::Object(std::move(array));
+    return resp::Object(std::move(array));
 }
 
 std::string EncodeCommand(const Command& command) {

@@ -40,7 +40,7 @@ std::vector<CommandLine> ReadCommandFile(const std::filesystem::path& path);
 
 // The request a line stands for: the RESP array a client would have sent, so the
 // same validation and the same execution apply to both.
-RESP::Object CommandRequest(const CommandLine& line);
+resp::Object CommandRequest(const CommandLine& line);
 
 // The lines of a file that are settings rather than commands. They are the facts
 // a server has to know before it exists -- the port it answers clients on, whether

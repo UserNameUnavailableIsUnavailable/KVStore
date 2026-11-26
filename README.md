@@ -2,6 +2,66 @@
 
 [English](README_en.md) | **中文**
 
+## 当前基础服务重写
+
+默认构建已切换到 `nbkv` 命名空间下的新服务，仅支持 `SET key value`、
+`GET key` 和 `DEL key [key ...]`。每条记录只分配一次：头部之后紧跟键字节和值字节，
+哈希桶直接链接记录，因此一次查找只有两次相互依赖的内存访问（桶、记录），键比较与
+取值都落在桶已经带入的那条缓存行里。存储策略由 `CONFIG SET MAXMEMORY-POLICY` 选择：
+默认的 `noeviction` 不维护任何顺序，记录里也没有链表指针，条目数不受限制、
+`MAX_ENTRIES` 不生效；`allkeys-lru` 会在每条记录尾部追加两个顺序链表指针，
+`GET` 和 `SET` 更新访问顺序，`MAX_ENTRIES` 非零时在达到上限后淘汰最久未使用的键
+（为 0 时只跟踪顺序、不淘汰）。
+每个服务持有 `Server&`，
+每条连接由 `Session` 接收 RESP 对象并交给 `ExecuteService`。
+命令名按 ASCII 不区分大小写；执行时借用已解码的参数，不改变键和值的原始字节。
+服务器默认链接 jemalloc，构建需要 `pkg-config`；vcpkg 清单已包含 jemalloc 依赖。
+
+```sh
+cmake --preset Default
+cmake --build build --config Debug
+ctest --test-dir build -C Debug --output-on-failure
+./build/applications/Debug/server --config configs/server.conf
+```
+
+RDB 保留原有 Redis 兼容格式。AOF 只追加原始 RESP 写命令，不含头部或校验尾部。
+独立元数据文件记录 8 字节大端 CRC64 和 8 字节大端已提交长度；关闭校验时 CRC 为零。
+恢复时仅重放已提交前缀，并截断尚未提交的尾部。旧 `NBKVAOF1` 文件不兼容。
+复制、TTL 和其他命令留待后续实现，不参与当前构建。
+
+命令由 `CommandParser` 直接从连接的 16 KiB 接收缓冲区中解析为指向该缓冲区的参数视图，
+收包与执行都不复制、不分配。解析只会给出三种结果：完整（并给出命令长度）、不完整
+（下次有新数据时从命令首字节重新解析）、非法；解析器在两次调用之间不保存状态，
+因此连接可以把未完成的命令搬到缓冲区开头。单条命令放不进缓冲区时，
+该连接以 `ERR request exceeds byte limit` 关闭；`CONFIG SET MAX_REQUEST_BYTES`
+只能进一步收紧这一上限。需要跨调用保存游标、构造完整 RESP 对象的 `resp::Decoder`
+只用于命令以外的消息（AOF 重放与快照）。
+
+每条连接按顺序执行已完整缓冲的请求，并将回复直接编码到输出缓冲区。独立的连接协程
+异步发送缓冲区，期间可继续将回复写入另一缓冲区；该缓冲区达到 64 KiB 软上限时等待。
+上限在每条完整回复后检查，因此单条大回复可超过上限；短发送会按顺序补发完成。
+等待更多输入时，刷写协程仍可发送已有回复。编码器也支持写入调用者提供的缓冲区：
+空间不足返回 0，缓冲区可能包含部分编码；无效对象仍会抛出异常，目标不得与对象数据重叠。
+普通命令错误不阻止后续命令。AOF 命令等待显式偏移的异步写入完成后再修改内存和回复，
+但不等待持久化。常驻协程在后续调度批次合并发布元数据，无更新时挂起。
+发送期间其他连接可执行命令，因此流水线不是事务。
+关闭 AOF 时，写命令也不会构造 AOF 日志记录。
+发送错误或零进度发送仅记录警告并结束该连接，不抛出发送异常或重试失败的发送；
+`Session::Send` 通过布尔返回值报告发送是否成功。
+发布顺序为同步 AOF、写入并同步备用元数据文件、通过 `renameat2(RENAME_EXCHANGE)`
+交换两个文件名、同步目录。无需 mmap；元数据写入和同步目前仍阻塞调度线程。
+崩溃可能丢失已回复但尚未发布的命令，暂不提供同步确认选项。写入或发布失败会停止服务，
+但后台发布失败时命令可能已修改内存并得到回复。健康退出时发布剩余元数据。
+启动命令使用相同写入路径。协议详见 [aof.md](pitfalls/aof.md)。
+本地 NBIO 开发版本可通过 `-DNBIO_SOURCE_DIR=/path/to/NBIO` 接入。
+
+配置文件按行包含 Redis 命令；设置先应用，随后恢复数据，再依次执行文件中的
+SET/GET/DEL。命令行仅用于指定配置文件路径。详见
+[配置说明](Documentation/CONFIG.md)和[基础服务说明](README_en.md#basic-server-rewrite)。
+默认仅监听 `127.0.0.1:6666`，没有认证或 TLS。
+
+## 历史实现（不参与当前构建）
+
 基于 [NBIO](https://github.com/UserNameUnavailableIsUnavailable/NBIO) 构建的 KV 缓存引擎。兼容 Redis 的常用命令。
 
 ## 特性

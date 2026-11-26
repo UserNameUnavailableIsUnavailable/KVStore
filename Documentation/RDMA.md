@@ -228,7 +228,7 @@ struct Configuration
 
 `RDMA` channels are completion-driven, not readiness-driven: an operation is
 *posted*, and a *completion* carries its outcome. That is the same model
-`URingMultiplexer` uses.
+`IOURingMultiplexer` uses.
 
 Unlike `NBIO::Multiplexer`, this is a **concrete class with no base class and no
 virtual functions**. `NBIO` needs a polymorphic `Multiplexer` because it chooses
@@ -462,7 +462,7 @@ completion channel fd  →  ibv_poll_cq  →  ibv_wc.wr_id  →  channel
 ```
 
 So the wait is fd-based while the dispatch is completion-based. That combination
-is why an `RDMA` send/receive channel behaves like a `URingMultiplexer` channel
+is why an `RDMA` send/receive channel behaves like a `IOURingMultiplexer` channel
 (woken by a completion that already carries the outcome) even though its idle
 path is `epoll`-driven like an `EpollMultiplexer` channel.
 
@@ -517,7 +517,7 @@ multiplexer already does it twice:
   `EpollMultiplexer::is_always_ready()` puts them in `always_channels_`, never
   calls `epoll_ctl` on them, and forces `timeout_ms = 0` while one is armed; the
   channel then performs a synchronous `pread`. The *same* channel class under
-  `URingMultiplexer` instead submits a genuine asynchronous read. A `ChannelType`
+  `IOURingMultiplexer` instead submits a genuine asynchronous read. A `ChannelType`
   is therefore already a shared vocabulary whose *handling* is backend-specific.
 - `kSystemSignal` adapts a primitive only **one** consumer can observe: `Core::SystemSignal`
   broadcasts to a static list of eventfds so every `SystemSignalChannel` instance can
@@ -575,7 +575,7 @@ connection share a single queue pair, so they *must* carry distinct identities
 to be told apart. Routing is therefore strictly one-to-one, and the handle
 belongs to the channel rather than to the object it is pinned to.
 
-The dispatch contract is the same as `URingMultiplexer`:
+The dispatch contract is the same as `IOURingMultiplexer`:
 
 ```
 completion arrives  → look up channels_[wc.wr_id]
@@ -590,7 +590,7 @@ otherwise re-arms.
 
 > Implementation note: because the work request must carry the local memory
 > key, the per-type work-request construction is verb-specific. Rather than a
-> central `switch` in the multiplexer (as `URingMultiplexer` uses), each channel
+> central `switch` in the multiplexer (as `IOURingMultiplexer` uses), each channel
 > can expose `prepare(...)` / `complete(const ibv_wc &)` and let the multiplexer
 > stay a router plus a poller. The public shape of the multiplexer is unchanged
 > either way.
@@ -918,7 +918,7 @@ so that non-Linux configuration is unaffected.
    into the caller's `Core::Buffer`. A zero-copy variant would hand the caller a
    view over a registered slot, which changes the buffer lifetime contract and
    the RESP `Receiver` interface.
-4. **Work-request construction: central switch or per channel?** `URingMultiplexer`
+4. **Work-request construction: central switch or per channel?** `IOURingMultiplexer`
    builds every submission in one `switch`. RDMA work requests each need a memory
    key and opcode, so letting each channel build and interpret its own WR may be
    cleaner; the multiplexer's public shape is the same either way.

@@ -68,8 +68,8 @@ TEST_F(RESPSending, FlushPreservesBatchedReplyOrderAndReusesTheBuffer) {
     ASSERT_TRUE(sent);
     EXPECT_TRUE(buffer.is_empty());
     for (int iteration = 0; iteration < 3; ++iteration) {
-        sender.Append(RESP::Object(RESP::SimpleString{.value = "OK"}));
-        sender.Append(RESP::Object(RESP::BulkString{.value = std::string("a\0b", 3)}));
+        sender.Append(resp::Object(RESP::SimpleString{.value = "OK"}));
+        sender.Append(resp::Object(RESP::BulkString{.value = std::string("a\0b", 3)}));
         nbio::async::Run(Flush(sender, sent));
         ASSERT_TRUE(sent);
         EXPECT_TRUE(buffer.is_empty());
@@ -85,8 +85,8 @@ TEST_F(RESPSending, FlushHandlesPartialSendsAndBackpressureWithoutLosingBytes) {
     const std::string expected = "$" + std::to_string(value.size()) + "\r\n" + value + "\r\n+OK\r\n";
     memory::Buffer buffer(16384, 8U * 1024U * 1024U);
     RESP::Sender sender(*session_, buffer);
-    sender.Append(RESP::Object(RESP::BulkString{.value = value}));
-    sender.Append(RESP::Object(RESP::SimpleString{.value = "OK"}));
+    sender.Append(resp::Object(RESP::BulkString{.value = value}));
+    sender.Append(resp::Object(RESP::SimpleString{.value = "OK"}));
     auto reader = std::async(std::launch::async, [this, size = expected.size()] {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         return Read(size);
@@ -102,7 +102,7 @@ TEST_F(RESPSending, FlushReportsAnUnusableSocket) {
     session_->connector().Close();
     memory::Buffer buffer;
     RESP::Sender sender(*session_, buffer);
-    sender.Append(RESP::Object(RESP::SimpleString{.value = "OK"}));
+    sender.Append(resp::Object(RESP::SimpleString{.value = "OK"}));
     bool sent = true;
     nbio::async::Run(Flush(sender, sent));
     EXPECT_FALSE(sent);

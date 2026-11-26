@@ -23,28 +23,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # endif()
 
 find_package(CLI11 CONFIG REQUIRED)
-find_package(fmt CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
-find_package(nbio CONFIG REQUIRED)
-
-# jemalloc can replace the process allocator: its archive defines malloc/free/
-# realloc and the C++ operator new/delete, so it is force-linked -- whole
-# archive -- because otherwise the linker would satisfy those from libc and the
-# archive would contribute nothing.
-#
-option(USE_JEMALLOC "Link jemalloc as the process allocator" OFF)
-if(USE_JEMALLOC)
-    find_library(JEMALLOC_LIBRARY NAMES jemalloc REQUIRED)
+set(NBIO_SOURCE_DIR "" CACHE PATH "Optional NBIO source checkout")
+if(NBIO_SOURCE_DIR)
+	add_subdirectory("${NBIO_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/nbio-local" EXCLUDE_FROM_ALL)
+else()
+	find_package(nbio CONFIG REQUIRED)
 endif()
-
-option(CUSTOM_MEMORY_POOLING "Use custom per-thread global new/delete pool" OFF)
-if(CUSTOM_MEMORY_POOLING AND USE_JEMALLOC)
-	message(FATAL_ERROR "CUSTOM_MEMORY_POOLING and USE_JEMALLOC are mutually exclusive")
-endif()
-
-# The C++ benchmarks measure throughput against real hardware, so they are built
-# only when asked for: nothing in the default build or in ctest needs them.
-option(KVSTORE_BUILD_BENCHMARKS "Build the throughput benchmarks" ON)
 
 include_directories(
 	SYSTEM
@@ -52,12 +37,8 @@ include_directories(
 	${CMAKE_SOURCE_DIR}/vcpkg_installed/${VCPKG_TARGET_TRIPLET}/include
 )
 
-add_subdirectory(tutorial)
 add_subdirectory(source)
 add_subdirectory(applications)
-# The replication broker: a /dev/null follower of a master that fans the stream
-# out to replicas. Standalone; it links none of the storage code.
-add_subdirectory(broker)
 
 set(FIND_TARGET "" CACHE STRING "Build target whose file path FindTarge prints")
 if(FIND_TARGET)

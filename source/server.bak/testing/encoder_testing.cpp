@@ -24,7 +24,7 @@
 namespace {
 // The bytes the coroutine writer produces, growing the buffer the way the AOF
 // does when it has nowhere to flush yet.
-std::string Streamed(const RESP::Object& object, std::size_t capacity = 16, std::size_t max_capacity = 1U << 20) {
+std::string Streamed(const resp::Object& object, std::size_t capacity = 16, std::size_t max_capacity = 1U << 20) {
     memory::Buffer buffer(capacity, max_capacity);
     auto encoder = RESP::Encode(object, buffer);
     while (encoder.poll() == RESP::EncodeStatus::kNeedFlush) {
@@ -36,7 +36,7 @@ std::string Streamed(const RESP::Object& object, std::size_t capacity = 16, std:
 }
 
 // The bytes the direct writer produces, which has to agree with them.
-std::string Direct(const RESP::Object& object, std::size_t capacity = 16, std::size_t max_capacity = 1U << 20) {
+std::string Direct(const resp::Object& object, std::size_t capacity = 16, std::size_t max_capacity = 1U << 20) {
     memory::Buffer buffer(capacity, max_capacity);
     if (!RESP::AppendObject(object, buffer)) {
         return "<will not fit>";
@@ -44,56 +44,56 @@ std::string Direct(const RESP::Object& object, std::size_t capacity = 16, std::s
     return std::string(buffer.string_view());
 }
 
-void ExpectSameBytes(const RESP::Object& object) { EXPECT_EQ(Direct(object), Streamed(object)); }
+void ExpectSameBytes(const resp::Object& object) { EXPECT_EQ(Direct(object), Streamed(object)); }
 
 // A reply of every type the protocol has, and of every shape the server builds:
 // the nested ones matter because a writer that recurses and a writer that walks a
 // list of pieces are two different ways to get the order of a reply wrong.
-std::vector<RESP::Object> EveryReply() {
+std::vector<resp::Object> EveryReply() {
     const std::string long_value(4096, 'v');
     return {
-        RESP::Object(RESP::SimpleString{.value = "OK"}),
-        RESP::Object(RESP::SimpleString{.value = {}}),
-        RESP::Object(RESP::SimpleError{.value = "ERR unknown command 'nope'"}),
-        RESP::Object(RESP::Integer{.value = 0}),
-        RESP::Object(RESP::Integer{.value = -9223372036854775807LL - 1}),
-        RESP::Object(RESP::Integer{.value = 9223372036854775807LL}),
-        RESP::Object(RESP::BulkString{.value = std::string{"value"}}),
-        RESP::Object(RESP::BulkString{.value = long_value}),
-        RESP::Object(RESP::BulkString{.value = std::nullopt}),
-        RESP::Object(RESP::Null{}),
-        RESP::Object(RESP::Boolean{.value = true}),
-        RESP::Object(RESP::Boolean{.value = false}),
-        RESP::Object(RESP::Double{.value = 3.5}),
-        RESP::Object(RESP::BigNumber{.value = "3492890328409238509324850943850943825024385"}),
-        RESP::Object(RESP::BulkError{.value = "SYNTAX invalid syntax"}),
-        RESP::Object(RESP::VerbatimString{.format = "txt", .value = "Some string"}),
-        RESP::Object(RESP::Array{}),
-        RESP::Object(RESP::Array{.values = {RESP::Object(RESP::Integer{.value = 1}),
-                                            RESP::Object(RESP::BulkString{.value = std::string{"two"}}),
-                                            RESP::Object(RESP::Null{})}}),
-        RESP::Object(RESP::Set{.values = {RESP::Object(RESP::SimpleString{.value = "a"})}}),
-        RESP::Object(RESP::Push{.values = {RESP::Object(RESP::SimpleString{.value = "message"})}}),
-        RESP::Object(RESP::Map{
-            .values = {{RESP::Object(RESP::SimpleString{.value = "key"}), RESP::Object(RESP::Integer{.value = 7})}}}),
-        RESP::Object(RESP::Attribute{
-            .values = {{RESP::Object(RESP::SimpleString{.value = "ttl"}), RESP::Object(RESP::Integer{.value = 60})}}}),
+        resp::Object(RESP::SimpleString{.value = "OK"}),
+        resp::Object(RESP::SimpleString{.value = {}}),
+        resp::Object(RESP::SimpleError{.value = "ERR unknown command 'nope'"}),
+        resp::Object(RESP::Integer{.value = 0}),
+        resp::Object(RESP::Integer{.value = -9223372036854775807LL - 1}),
+        resp::Object(RESP::Integer{.value = 9223372036854775807LL}),
+        resp::Object(RESP::BulkString{.value = std::string{"value"}}),
+        resp::Object(RESP::BulkString{.value = long_value}),
+        resp::Object(RESP::BulkString{.value = std::nullopt}),
+        resp::Object(RESP::Null{}),
+        resp::Object(RESP::Boolean{.value = true}),
+        resp::Object(RESP::Boolean{.value = false}),
+        resp::Object(RESP::Double{.value = 3.5}),
+        resp::Object(RESP::BigNumber{.value = "3492890328409238509324850943850943825024385"}),
+        resp::Object(RESP::BulkError{.value = "SYNTAX invalid syntax"}),
+        resp::Object(RESP::VerbatimString{.format = "txt", .value = "Some string"}),
+        resp::Object(RESP::Array{}),
+        resp::Object(RESP::Array{.values = {resp::Object(RESP::Integer{.value = 1}),
+                                            resp::Object(RESP::BulkString{.value = std::string{"two"}}),
+                                            resp::Object(RESP::Null{})}}),
+        resp::Object(RESP::Set{.values = {resp::Object(RESP::SimpleString{.value = "a"})}}),
+        resp::Object(RESP::Push{.values = {resp::Object(RESP::SimpleString{.value = "message"})}}),
+        resp::Object(RESP::Map{
+            .values = {{resp::Object(RESP::SimpleString{.value = "key"}), resp::Object(RESP::Integer{.value = 7})}}}),
+        resp::Object(RESP::Attribute{
+            .values = {{resp::Object(RESP::SimpleString{.value = "ttl"}), resp::Object(RESP::Integer{.value = 60})}}}),
         // An array of arrays, which is what EXEC answers with.
-        RESP::Object(
+        resp::Object(
             RESP::Array{.values =
                             {
-                                RESP::Object(
-                                    RESP::Array{.values = {RESP::Object(RESP::BulkString{.value = std::string{"a"}})}}),
-                                RESP::Object(RESP::Array{.values = {RESP::Object(RESP::Integer{.value = 1}),
-                                                                    RESP::Object(RESP::Array{})}}),
-                                RESP::Object(RESP::SimpleError{.value = "ERR wrong number of arguments"}),
+                                resp::Object(
+                                    RESP::Array{.values = {resp::Object(RESP::BulkString{.value = std::string{"a"}})}}),
+                                resp::Object(RESP::Array{.values = {resp::Object(RESP::Integer{.value = 1}),
+                                                                    resp::Object(RESP::Array{})}}),
+                                resp::Object(RESP::SimpleError{.value = "ERR wrong number of arguments"}),
                             }}),
     };
 }
 }  // namespace
 
 TEST(RESPEncoding, EveryReplyIsTheSameBytesWrittenDirectlyAsStreamed) {
-    for (const RESP::Object& object : EveryReply()) {
+    for (const resp::Object& object : EveryReply()) {
         ExpectSameBytes(object);
     }
 }
@@ -105,7 +105,7 @@ TEST(RESPEncoding, EveryReplyIsTheSameBytesWrittenDirectlyAsStreamed) {
 // accident, which is why this is asked of both.
 TEST(RESPEncoding, AReplyLargerThanTheBufferIsTheSameBytesEitherWay) {
     for (const std::size_t length : {1U, 15U, 16U, 17U, 63U, 64U, 65U, 1024U, 70000U}) {
-        const RESP::Object object(RESP::BulkString{.value = std::string(length, 'x')});
+        const resp::Object object(RESP::BulkString{.value = std::string(length, 'x')});
         EXPECT_EQ(Direct(object, 8, 1U << 20), Streamed(object, 8, 1U << 20)) << "bulk of " << length << " bytes";
     }
 }
@@ -114,13 +114,13 @@ TEST(RESPEncoding, AReplyLargerThanTheBufferIsTheSameBytesEitherWay) {
 // is a client waiting for the rest of it forever.
 TEST(RESPEncoding, AReplyTooLargeForTheBufferIsRefused) {
     memory::Buffer buffer(16, 64);
-    EXPECT_FALSE(RESP::AppendObject(RESP::Object(RESP::BulkString{.value = std::string(1024, 'x')}), buffer));
+    EXPECT_FALSE(RESP::AppendObject(resp::Object(RESP::BulkString{.value = std::string(1024, 'x')}), buffer));
 }
 
 TEST(RESPEncoding, BorrowedBulkMatchesOwnedEncodingAndCopiesBeforeReturning) {
     for (std::string value : {std::string{}, std::string("a\0b\r\nc", 6), std::string(70000, 'x')}) {
         memory::Buffer buffer(16, 1U << 20);
-        const std::string expected = Direct(RESP::Object(RESP::BulkString{.value = value}));
+        const std::string expected = Direct(resp::Object(RESP::BulkString{.value = value}));
         ASSERT_TRUE(RESP::AppendBulkString(std::string_view(value), buffer));
         value.assign("changed");
         EXPECT_EQ(buffer.string_view(), expected);
@@ -136,9 +136,9 @@ TEST(RESPEncoding, BorrowedBulkMatchesOwnedEncodingAndCopiesBeforeReturning) {
 // until the stack runs out.
 TEST(RESPEncoding, AReplyNestedPastTheLimitIsRefused) {
     auto nested = [](std::size_t depth) {
-        RESP::Object object(RESP::SimpleString{.value = "bottom"});
+        resp::Object object(RESP::SimpleString{.value = "bottom"});
         for (std::size_t level = 0; level < depth; ++level) {
-            object = RESP::Object(RESP::Array{.values = {std::move(object)}});
+            object = resp::Object(RESP::Array{.values = {std::move(object)}});
         }
         return object;
     };
